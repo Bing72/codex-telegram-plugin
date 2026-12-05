@@ -257,10 +257,18 @@ def race_with_terminal(
     work: Callable[[threading.Event], T],
     watcher: TranscriptWatcher,
     *,
-    poll_seconds: float = POLL_SECONDS,
+    poll_seconds: float | None = None,
 ) -> tuple[str, T | TerminalOutcome | None]:
     """Run a Telegram wait until it answers or the terminal dialog resolves."""
 
+    # Read at call time so the interval follows the module setting.
+    interval = POLL_SECONDS if poll_seconds is None else poll_seconds
+    # Find the pending tool call before the wait can race with its result:
+    # a tool_use first seen together with its tool_result is indistinguishable
+    # from an older identical call, so the watcher would never pick a target.
+    outcome = watcher.poll()
+    if outcome is not None:
+        return "terminal", outcome
     cancel = threading.Event()
     box: dict[str, Any] = {}
 
@@ -285,7 +293,7 @@ def race_with_terminal(
                 cancel.set()
                 worker.join(5)
                 return "gone", None
-            worker.join(poll_seconds)
+            worker.join(interval)
     finally:
         cancel.set()
     if "error" in box:
