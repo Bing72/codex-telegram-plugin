@@ -112,6 +112,7 @@ class AskUserCall:
     question_request_id: str
     short_hash: str
     progress: str | int | None
+    directory: str = ""
 
 
 @dataclass(frozen=True)
@@ -280,6 +281,7 @@ def _parse_ask_user_call(request: dict[str, Any]) -> AskUserCall:
         question_request_id=question_request_id,
         short_hash=question_short_hash(question_request_id, session_id, server_url),
         progress=progress_token(params),
+        directory=os.getcwd(),
     )
 
 
@@ -442,6 +444,7 @@ def _telegram_answers(call: AskUserCall, cancel_event: threading.Event | None = 
         session_name=call.session_name,
         cancel_event=cancel_event,
         cancel_message="Codex에서 질문이 종료되었습니다.",
+        directory=call.directory or None,
     )
 
 

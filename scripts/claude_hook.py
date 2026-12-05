@@ -372,6 +372,7 @@ def handle_question(data: dict[str, Any]) -> None:
             agent_name=AGENT_NAME,
             cancel_event=cancel,
             cancel_message=lambda: terminal_answer_text(watcher.outcome),
+            directory=str(data.get("cwd") or os.getcwd()),
         )
 
     try:
@@ -505,6 +506,7 @@ def handle_stop(data: dict[str, Any]) -> None:
                     f"{session_emoji(session_id)} ✅ Claude 완료 · "
                     f"{display_session_name(data)}"
                 ),
+                directory=str(data.get("cwd") or os.getcwd()),
             )
         except TelegramBridgeError:
             pass

@@ -145,7 +145,13 @@ class BridgeMappingTests(unittest.TestCase):
         with mock.patch.object(bridge, "load_telegram_config", return_value=config):
             service = bridge.CodexBridge()
         service.get_thread = mock.Mock(
-            return_value={"id": "thread-1", "name": "작업 세션", "forkedFromId": "older-root", "source": "cli"}
+            return_value={
+                "id": "thread-1",
+                "name": "작업 세션",
+                "forkedFromId": "older-root",
+                "source": "cli",
+                "cwd": "/workspace/project",
+            }
         )
 
         with (
@@ -159,6 +165,7 @@ class BridgeMappingTests(unittest.TestCase):
             "완료했습니다.",
             title="🐼 ✅ Codex 완료 · 작업 세션",
             config=config,
+            directory="/workspace/project",
         )
 
 

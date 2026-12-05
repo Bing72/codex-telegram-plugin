@@ -962,6 +962,7 @@ def edit_message(
     text: str,
     *,
     remove_keyboard: bool = True,
+    parse_mode: str | None = None,
 ) -> None:
     payload: dict[str, Any] = {
         "chat_id": config.chat_id,
@@ -971,9 +972,44 @@ def edit_message(
             extra_secrets=(config.bot_token,),
         ),
     }
+    if parse_mode is not None:
+        payload["parse_mode"] = parse_mode
     if remove_keyboard:
         payload["reply_markup"] = {"inline_keyboard": []}
     _telegram_api(config, "editMessageText", payload)
+
+
+def display_directory(directory: Any) -> str:
+    """Show a working directory compactly, with the home folder as ``~``."""
+
+    raw = str(directory or "").strip()
+    if not raw:
+        return ""
+    path = Path(raw).expanduser()
+    try:
+        relative = path.relative_to(Path.home())
+    except ValueError:
+        return str(path)
+    return "~" if relative == Path(".") else f"~/{relative.as_posix()}"
+
+
+def directory_html_line(directory: Any) -> str:
+    """Render the folder as Telegram inline code, which copies on tap."""
+
+    shown = display_directory(directory)
+    return f"<code>{html.escape(shown, quote=False)}</code>" if shown else ""
+
+
+def session_header_html(session_name: str | None, directory: Any = None) -> list[str]:
+    """Return the session title line with its folder line directly below."""
+
+    lines: list[str] = []
+    if session_name:
+        lines.append(f"🧵 세션: {html.escape(session_name, quote=False)}")
+    folder = directory_html_line(directory)
+    if folder:
+        lines.append(folder)
+    return lines
 
 
 def send_codex_notification(
@@ -982,6 +1018,7 @@ def send_codex_notification(
     title: str = "Codex",
     config: TelegramConfig | None = None,
     silent: bool = False,
+    directory: Any = None,
 ) -> int:
     cfg = config or load_telegram_config()
     secrets_to_mask = (cfg.bot_token,)
@@ -993,9 +1030,22 @@ def send_codex_notification(
     )
     safe_title = html.escape(redacted_title, quote=False)
     formatted_body = format_codex_markdown_for_telegram(redacted_body)
+    shown_directory = redact_sensitive_text(
+        display_directory(directory),
+        extra_secrets=secrets_to_mask,
+    )
+    folder_line = (
+        f"\n<code>{html.escape(shown_directory, quote=False)}</code>"
+        if shown_directory
+        else ""
+    )
 
     title_units = _utf16_units(html.unescape(safe_title))
-    fixed_units = title_units + _utf16_units("\n\n")
+    fixed_units = (
+        title_units
+        + (_utf16_units(f"\n{shown_directory}") if shown_directory else 0)
+        + _utf16_units("\n\n")
+    )
     if fixed_units >= 4096:
         raise TelegramBridgeError("Telegram notification title is too long")
     base_budget = 4096 - fixed_units
@@ -1034,7 +1084,7 @@ def send_codex_notification(
         suffix = f" ({index}/{count})" if count > 1 else ""
         message_id = _send_prepared_message(
             cfg,
-            f"<b>{safe_title}{suffix}</b>\n\n{body_chunk}",
+            f"<b>{safe_title}{suffix}</b>{folder_line}\n\n{body_chunk}",
             parse_mode="HTML",
             silent=silent,
         )
@@ -1088,26 +1138,46 @@ def _question_text(
     *,
     session_name: str | None = None,
     agent_name: str = "Codex",
+    directory: Any = None,
 ) -> str:
+    """Render one question as Telegram HTML (send it with parse_mode=HTML)."""
+
+    def esc(value: Any) -> str:
+        return html.escape(str(value), quote=False)
+
     question = questions[index]
     progress = f"질문 {index + 1}/{len(questions)} · " if len(questions) > 1 else ""
     header = str(question.get("header") or "질문")
     prompt = str(question.get("question") or "")
-    lines: list[str] = []
-    if session_name:
-        lines.extend([f"🧵 세션: {session_name}", ""])
-    lines.extend([f"❓ [{agent_name}] {progress}{header}", "", prompt])
+    lines = session_header_html(session_name, directory)
+    if lines:
+        lines.append("")
+    lines.extend([f"❓ [{esc(agent_name)}] {esc(progress)}{esc(header)}", "", esc(prompt)])
     options = question.get("options") or []
     if options:
         lines.extend(["", "Options:", ""])
         for option_index, option in enumerate(options, start=1):
             label = str(option.get("label") or f"Option {option_index}")
             description = str(option.get("description") or "").strip()
-            lines.append(f"{option_index}. {label}")
+            lines.append(f"{option_index}. {esc(label)}")
             if description:
-                lines.append(f"설명: {description}")
+                lines.append(f"설명: {esc(description)}")
             if option_index != len(options):
                 lines.append("")
+    return "\n".join(lines)
+
+
+def session_status_html(
+    session_name: str | None,
+    status: str,
+    directory: Any = None,
+) -> str:
+    """Render a final question status under the session title and folder."""
+
+    lines = session_header_html(session_name, directory)
+    if lines:
+        lines.append("")
+    lines.append(html.escape(str(status), quote=False))
     return "\n".join(lines)
 
 
@@ -1202,6 +1272,7 @@ def ask_questions(
     agent_name: str = "Codex",
     cancel_event: threading.Event | None = None,
     cancel_message: str | Callable[[], str] = "✅ Codex에서 답변을 받았습니다.",
+    directory: str | None = None,
 ) -> list[list[str]] | None:
     cfg = config or load_telegram_config()
     normalized = normalize_questions(questions)
@@ -1214,14 +1285,22 @@ def ask_questions(
     now_ms = int(time.time() * 1000)
     message_id = send_message(
         cfg,
-        _question_text(normalized, 0, session_name=display_session_name, agent_name=agent_name),
+        _question_text(
+            normalized,
+            0,
+            session_name=display_session_name,
+            agent_name=agent_name,
+            directory=directory,
+        ),
         reply_markup=_question_keyboard(short_hash, normalized[0], 0),
+        parse_mode="HTML",
     )
     path = pending_question_dir(cfg) / f"{short_hash}.json"
     payload = {
         "requestID": request_id,
         "sessionID": session_id,
         "sessionTitle": display_session_name,
+        "sessionDirectory": directory or "",
         "agentName": agent_name,
         "serverUrl": server_url,
         "ownerInstanceID": owner_id,
@@ -1261,7 +1340,8 @@ def ask_questions(
                     edit_message(
                         cfg,
                         message_id,
-                        f"🧵 세션: {display_session_name}\n\n{closing}",
+                        session_status_html(display_session_name, closing, directory),
+                        parse_mode="HTML",
                     )
                 except TelegramBridgeError:
                     pass
@@ -1283,10 +1363,12 @@ def ask_questions(
                         edit_message(
                             cfg,
                             message_id,
-                            (
-                                f"🧵 세션: {display_session_name}\n\n"
-                                f"✅ {agent_name}에 답변을 전달했습니다."
+                            session_status_html(
+                                display_session_name,
+                                f"✅ {agent_name}에 답변을 전달했습니다.",
+                                directory,
                             ),
+                            parse_mode="HTML",
                         )
                     except TelegramBridgeError:
                         pass
@@ -1308,7 +1390,12 @@ def ask_questions(
             edit_message(
                 cfg,
                 message_id,
-                f"🧵 세션: {display_session_name}\n\n⌛ {agent_name} 질문이 만료됐습니다.",
+                session_status_html(
+                    display_session_name,
+                    f"⌛ {agent_name} 질문이 만료됐습니다.",
+                    directory,
+                ),
+                parse_mode="HTML",
             )
         except TelegramBridgeError:
             pass
@@ -1399,21 +1486,35 @@ def request_permission(
     server_url = f"http://{host}:{port}/"
     short_hash = permission_short_hash(request_id, session_id, "request", server_url)
     session_line = f"🧵 세션: {session_name}" if session_name else f"세션: {session_id}"
+
+    def esc(value: Any) -> str:
+        return html.escape(str(value), quote=False)
+
     detail_lines = [
-        f"❓ [{agent_name}] 권한 요청",
+        f"❓ [{esc(agent_name)}] 권한 요청",
         "",
-        session_line,
-        f"권한: {permission}",
-        f"내용: {title}",
+        esc(session_line),
     ]
+    folder_line = directory_html_line(directory)
+    if folder_line:
+        detail_lines.append(folder_line)
+    detail_lines.extend([
+        f"권한: {esc(permission)}",
+        f"내용: {esc(title)}",
+    ])
     if patterns:
-        detail_lines.append(f"대상: {', '.join(patterns)}")
+        detail_lines.append(f"대상: {esc(', '.join(patterns))}")
     rows = [[{"text": "✅ 이번만 허용", "callback_data": f"p:{short_hash}:o"}]] if allow_once else []
     if allow_always:
         rows.append([{"text": "♻️ 동일 요청 항상 허용", "callback_data": f"p:{short_hash}:a"}])
     rows.append([{"text": "❌ 거부", "callback_data": f"p:{short_hash}:r"}])
     keyboard = {"inline_keyboard": rows}
-    message_id = send_message(cfg, "\n".join(detail_lines), reply_markup=keyboard)
+    message_id = send_message(
+        cfg,
+        "\n".join(detail_lines),
+        reply_markup=keyboard,
+        parse_mode="HTML",
+    )
     now_ms = int(time.time() * 1000)
     path = pending_permission_dir(cfg) / f"{short_hash}.json"
     atomic_write_json(

@@ -125,12 +125,19 @@ class StandalonePollerTests(unittest.TestCase):
             path = Path(directory) / "pending.json"
             pending = {
                 "agentName": "Hermes", "sessionTitle": "Hermes · 작업",
+                "sessionDirectory": "/srv/hermes",
                 "questions": [{"header": "확인", "question": "진행할까요?", "options": []}],
                 "answersInProgress": [["예"]],
             }
             with mock.patch.object(service, "_safe_edit") as edit:
                 service._complete_question_if_ready(path, "hash", pending, 10)
             self.assertIn("Hermes에 답변", edit.call_args.args[1])
+            self.assertTrue(
+                edit.call_args.args[1].startswith(
+                    "🧵 세션: Hermes · 작업\n<code>/srv/hermes</code>\n\n"
+                )
+            )
+            self.assertEqual(edit.call_args.kwargs["parse_mode"], "HTML")
 
     def test_permission_callback_reaches_one_shot_codex_server(self) -> None:
         config = make_config("permission")

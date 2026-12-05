@@ -673,6 +673,72 @@ class CommonTests(unittest.TestCase):
         self.assertEqual(questions[0]["options"][1]["label"], "전체")
         self.assertTrue(questions[0]["custom"])
 
+    def test_display_directory_uses_tilde_for_home(self) -> None:
+        home = Path.home()
+        self.assertEqual(common.display_directory(str(home)), "~")
+        self.assertEqual(
+            common.display_directory(str(home / "plugins" / "repo")),
+            "~/plugins/repo",
+        )
+        self.assertEqual(common.display_directory("/srv/app"), "/srv/app")
+        self.assertEqual(common.display_directory(""), "")
+        self.assertEqual(common.display_directory(None), "")
+
+    def test_codex_notification_shows_folder_as_inline_code_under_title(self) -> None:
+        config = make_config("folder-message")
+        with mock.patch.object(
+            common,
+            "_telegram_api",
+            return_value={"message_id": 11},
+        ) as telegram_api:
+            common.send_codex_notification(
+                "끝났습니다.",
+                title="🦊 ✅ Claude 완료 · 작업 세션",
+                config=config,
+                directory=str(Path.home() / "codex-telegram"),
+            )
+
+        payload = telegram_api.call_args.args[2]
+        self.assertEqual(payload["parse_mode"], "HTML")
+        self.assertEqual(
+            payload["text"],
+            "<b>🦊 ✅ Claude 완료 · 작업 세션</b>\n"
+            "<code>~/codex-telegram</code>\n\n끝났습니다.",
+        )
+
+    def test_codex_notification_without_folder_keeps_old_layout(self) -> None:
+        config = make_config("no-folder-message")
+        with mock.patch.object(
+            common,
+            "_telegram_api",
+            return_value={"message_id": 12},
+        ) as telegram_api:
+            common.send_codex_notification("끝", title="제목", config=config)
+
+        self.assertEqual(telegram_api.call_args.args[2]["text"], "<b>제목</b>\n\n끝")
+
+    def test_question_text_puts_folder_under_session_and_escapes_html(self) -> None:
+        text = common._question_text(
+            [
+                {
+                    "header": "<확인>",
+                    "question": "a < b & c?",
+                    "options": [{"label": "<예>", "description": "x > y"}],
+                }
+            ],
+            0,
+            session_name="세션 <1>",
+            directory=str(Path.home() / "repo"),
+        )
+
+        lines = text.splitlines()
+        self.assertEqual(lines[0], "🧵 세션: 세션 &lt;1&gt;")
+        self.assertEqual(lines[1], "<code>~/repo</code>")
+        self.assertIn("❓ [Codex] &lt;확인&gt;", text)
+        self.assertIn("a &lt; b &amp; c?", text)
+        self.assertIn("1. &lt;예&gt;", text)
+        self.assertIn("설명: x &gt; y", text)
+
     def test_question_text_starts_with_session_title(self) -> None:
         text = common._question_text(
             [
@@ -820,6 +886,7 @@ class CommonTests(unittest.TestCase):
             config,
             12,
             "🧵 세션: 만료 테스트\n\n⌛ Codex 질문이 만료됐습니다.",
+            parse_mode="HTML",
         )
         self.assertEqual(list(pending_dir.glob("*.json")), [])
         pending_dir.rmdir()
@@ -852,13 +919,15 @@ class CommonTests(unittest.TestCase):
                 config=config,
                 session_name="동기화 테스트",
                 cancel_event=cancelled,
+                directory=str(Path.home() / "repo"),
             )
 
         self.assertIsNone(answers)
         edit.assert_called_once_with(
             config,
             13,
-            "🧵 세션: 동기화 테스트\n\n✅ Codex에서 답변을 받았습니다.",
+            "🧵 세션: 동기화 테스트\n<code>~/repo</code>\n\n✅ Codex에서 답변을 받았습니다.",
+            parse_mode="HTML",
         )
         self.assertEqual(list(pending_dir.glob("*.json")), [])
         pending_dir.rmdir()
@@ -893,20 +962,26 @@ class CommonTests(unittest.TestCase):
         responder = threading.Thread(target=approve)
         responder.start()
         with (
-            mock.patch.object(common, "send_message", return_value=11),
+            mock.patch.object(common, "send_message", return_value=11) as send,
             mock.patch.object(common, "mirror_terminal_event") as mirror,
         ):
             reply = common.request_permission(
                 session_id="thread-2",
-                title="echo ok",
+                title="echo <ok>",
                 permission="Bash",
-                patterns=["echo ok"],
+                patterns=["echo <ok>"],
                 directory="/tmp",
                 timeout_seconds=5,
                 config=config,
+                session_name="권한 세션",
             )
         responder.join(timeout=2)
         self.assertEqual(reply, "always")
+        self.assertEqual(send.call_args.kwargs["parse_mode"], "HTML")
+        self.assertIn(
+            "🧵 세션: 권한 세션\n<code>/tmp</code>\n권한: Bash\n내용: echo &lt;ok&gt;",
+            send.call_args.args[1],
+        )
         self.assertEqual(mirror.call_count, 2)
         self.assertEqual(mirror.call_args_list[0].args[1], mirror.call_args_list[1].args[1])
         self.assertEqual(list(pending_dir.glob("*.json")), [])

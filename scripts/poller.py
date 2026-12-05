@@ -43,6 +43,7 @@ from common import (  # noqa: E402
     redact_sensitive_text,
     redact_telegram_markup,
     runtime_mode,
+    session_status_html,
     send_message,
 )
 
@@ -180,6 +181,8 @@ class StandaloneTelegramPoller:
         message_id: int,
         text: str,
         reply_markup: dict[str, Any] | None = None,
+        *,
+        parse_mode: str | None = None,
     ) -> None:
         secrets_to_mask = (self.config.bot_token,)
         payload: dict[str, Any] = {
@@ -187,6 +190,8 @@ class StandaloneTelegramPoller:
             "message_id": message_id,
             "text": redact_sensitive_text(text, extra_secrets=secrets_to_mask),
         }
+        if parse_mode is not None:
+            payload["parse_mode"] = parse_mode
         payload["reply_markup"] = redact_telegram_markup(
             reply_markup or {"inline_keyboard": []},
             extra_secrets=secrets_to_mask,
@@ -268,6 +273,7 @@ class StandaloneTelegramPoller:
                     pending,
                     f"⏳ {pending.get('agentName') or 'Codex'}에 답변을 전달하는 중입니다…",
                 ),
+                parse_mode="HTML",
             )
             return
         pending["currentQuestionIndex"] = next_index
@@ -277,18 +283,14 @@ class StandaloneTelegramPoller:
             return
         self._safe_edit(
             message_id,
-            _question_text(
-                questions,
-                next_index,
-                session_name=str(pending.get("sessionTitle") or "") or None,
-                agent_name=str(pending.get("agentName") or "Codex"),
-            ),
+            self._question_html(pending, questions, next_index),
             self._question_keyboard(
                 short_hash,
                 question,
                 next_index,
                 self._question_selected(pending, next_index),
             ),
+            parse_mode="HTML",
         )
 
     def _handle_question_callback(
@@ -347,6 +349,7 @@ class StandaloneTelegramPoller:
                     pending,
                     "✏️ 다음 메시지에 답변을 입력하세요. 여러 질문이 대기 중이면 입력 안내에 답장하세요.",
                 ),
+                parse_mode="HTML",
             )
             return
 
@@ -376,18 +379,14 @@ class StandaloneTelegramPoller:
             self._save_question(path, pending)
             self._safe_edit(
                 message_id,
-                _question_text(
-                    questions,
-                    index,
-                    session_name=str(pending.get("sessionTitle") or "") or None,
-                    agent_name=str(pending.get("agentName") or "Codex"),
-                ),
+                self._question_html(pending, questions, index),
                 self._question_keyboard(
                     short_hash,
                     question,
                     index,
                     self._question_selected(pending, index),
                 ),
+                parse_mode="HTML",
             )
             return
         answers[index] = [label]
@@ -447,18 +446,14 @@ class StandaloneTelegramPoller:
                 if message_ids and isinstance(message_ids[0], int):
                     self._safe_edit(
                         message_ids[0],
-                        _question_text(
-                            questions,
-                            index,
-                            session_name=str(pending.get("sessionTitle") or "") or None,
-                            agent_name=str(pending.get("agentName") or "Codex"),
-                        ),
+                        self._question_html(pending, questions, index),
                         self._question_keyboard(
                             path.stem,
                             questions[index],
                             index,
                             self._question_selected(pending, index),
                         ),
+                        parse_mode="HTML",
                     )
                 return True
             answers[index] = [text]
@@ -475,8 +470,28 @@ class StandaloneTelegramPoller:
 
     @staticmethod
     def _question_status_text(pending: dict[str, Any], status: str) -> str:
+        """Return Telegram HTML; edit with parse_mode=HTML."""
         session_name = str(pending.get("sessionTitle") or "").strip()
-        return f"🧵 세션: {session_name}\n\n{status}" if session_name else status
+        return session_status_html(
+            session_name or None,
+            status,
+            pending.get("sessionDirectory"),
+        )
+
+    @staticmethod
+    def _question_html(
+        pending: dict[str, Any],
+        questions: list[Any],
+        index: int,
+    ) -> str:
+        """Return Telegram HTML; edit with parse_mode=HTML."""
+        return _question_text(
+            questions,
+            index,
+            session_name=str(pending.get("sessionTitle") or "") or None,
+            agent_name=str(pending.get("agentName") or "Codex"),
+            directory=pending.get("sessionDirectory"),
+        )
 
     def _permission_reply_url(self, pending: dict[str, Any]) -> str:
         base = str(pending.get("serverUrl") or "")

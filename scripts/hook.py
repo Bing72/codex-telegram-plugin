@@ -120,6 +120,7 @@ def handle_interrupt(data: dict[str, Any]) -> None:
                 f"{session_emoji(session_id)} 🚨 Codex 중단 · "
                 f"{completion_session_name(session_id, cwd)}"
             ),
+            directory=cwd,
         )
     except TelegramBridgeError:
         # Interrupt notifications must never prevent Codex from stopping a turn.
@@ -244,6 +245,7 @@ def handle_stop(data: dict[str, Any]) -> None:
                     f"{session_emoji(session_id)} ✅ Codex 완료 · "
                     f"{completion_session_name(session_id, cwd)}"
                 ),
+                directory=cwd,
             )
         except TelegramBridgeError:
             pass

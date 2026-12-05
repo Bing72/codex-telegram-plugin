@@ -421,6 +421,7 @@ class CodexBridge:
         self.active_threads: set[str] = set()
         self.last_agent_messages: dict[str, str] = {}
         self.thread_titles: dict[str, str] = {}
+        self.thread_cwds: dict[str, str] = {}
         self._state_lock = threading.Lock()
         self.rpc = AppServerClient(self.handle_server_request, self.handle_notification)
 
@@ -449,6 +450,11 @@ class CodexBridge:
         thread = result.get("thread") if isinstance(result, dict) else None
         return thread if isinstance(thread, dict) else None
 
+    def _remember_cwd(self, thread_id: str, thread: dict[str, Any]) -> None:
+        cwd = thread.get("cwd")
+        if isinstance(cwd, str) and cwd.strip():
+            self.thread_cwds[thread_id] = cwd
+
     def open_thread_ids(self) -> set[str]:
         exclude = {os.getpid()}
         if self.rpc.pid:
@@ -464,6 +470,7 @@ class CodexBridge:
                 continue
             title = _thread_title(thread)
             self.thread_titles[thread_id] = title
+            self._remember_cwd(thread_id, thread)
             updated = int(thread.get("updatedAt") or thread.get("createdAt") or time.time())
             records.append(
                 {
@@ -489,6 +496,7 @@ class CodexBridge:
             return None
         title = _thread_title(thread)
         self.thread_titles[thread_id] = title
+        self._remember_cwd(thread_id, thread)
         return {
             "id": thread_id,
             "directory": str(thread.get("cwd") or Path.home()),
@@ -522,6 +530,7 @@ class CodexBridge:
         if not isinstance(resumed, dict):
             raise RpcError("thread/resume returned no data")
         self.thread_titles[thread_id] = _thread_title(resumed)
+        self._remember_cwd(thread_id, resumed)
         cwd = str(resumed.get("cwd") or Path.home())
         self.rpc.request(
             "turn/start",
@@ -591,6 +600,7 @@ class CodexBridge:
                 ),
                 config=self.config,
                 cancel_event=cancel_event,
+                directory=self.thread_cwds.get(thread_id),
             ) or []
             return {
                 "answers": {
@@ -628,7 +638,10 @@ class CodexBridge:
             try:
                 reply = request_permission(
                     session_id=thread_id, title=title, permission=permission, patterns=patterns,
-                    directory=str(params.get("cwd") or Path.home()), config=self.config,
+                    directory=str(
+                        params.get("cwd") or self.thread_cwds.get(thread_id) or Path.home()
+                    ),
+                    config=self.config,
                     cancel_event=cancel_event,
                     allow_always=not isinstance(available, list) or "acceptForSession" in available,
                     allow_once=not isinstance(available, list) or "accept" in available,
@@ -710,6 +723,7 @@ class CodexBridge:
                 message,
                 title=f"{session_emoji(thread_id)} ✅ Codex 완료 · {title}",
                 config=self.config,
+                directory=(thread or {}).get("cwd"),
             )
         except (TelegramBridgeError, RpcError) as exc:
             LOG.error(
