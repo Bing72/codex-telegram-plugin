@@ -156,9 +156,9 @@ class HookOutputTests(unittest.TestCase):
         emoji.assert_called_once_with("session-1")
         send.assert_called_once_with(
             "완료했습니다.",
-            title="✅ Codex 완료 · 작업 세션",
+            title="Codex 완료 · 작업 세션",
             directory="/workspace/project",
-            marker="🦊",
+            marker="🦊 ✅",
         )
 
     def test_ambient_suggestions_do_not_send_completion(self) -> None:
@@ -253,9 +253,9 @@ class HookOutputTests(unittest.TestCase):
 
         send.assert_called_once_with(
             "현재 Codex 작업이 중단되었습니다.",
-            title="🚨 Codex 중단 · 작업 세션",
+            title="Codex 중단 · 작업 세션",
             directory="/workspace/project",
-            marker="🦊",
+            marker="🦊 🚨",
         )
 
     def test_hooks_send_only_final_or_interrupt_notifications(self) -> None:

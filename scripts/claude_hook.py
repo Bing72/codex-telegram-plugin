@@ -511,10 +511,10 @@ def handle_stop(data: dict[str, Any]) -> None:
             send_codex_notification(
                 message,
                 title=(
-                    f"✅ Claude 완료 · {display_session_name(data)}"
+                    f"Claude 완료 · {display_session_name(data)}"
                 ),
                 directory=str(data.get("cwd") or os.getcwd()),
-                marker=session_emoji(session_id),
+                marker=f"{session_emoji(session_id)} ✅",
             )
         except TelegramBridgeError:
             pass

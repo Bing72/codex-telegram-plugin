@@ -326,7 +326,8 @@ class ClaudeLifecycleTests(unittest.TestCase):
                 claude_hook.handle_stop({"session_id": "s1", "last_assistant_message": "  "})
         send.assert_called_once()
         self.assertEqual(send.call_args.args[0], "Done.")
-        self.assertIn("✅ Claude 완료 · Fix login", send.call_args.kwargs["title"])
+        self.assertEqual(send.call_args.kwargs["title"], "Claude 완료 · Fix login")
+        self.assertTrue(send.call_args.kwargs["marker"].endswith(" ✅"))
 
     def test_session_start_guides_native_question_tool(self) -> None:
         emitted = EmitCapture()

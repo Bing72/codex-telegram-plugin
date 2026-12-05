@@ -721,10 +721,10 @@ class CodexBridge:
             title = _thread_title(thread or {"id": thread_id})
             send_codex_notification(
                 message,
-                title=f"✅ Codex 완료 · {title}",
+                title=f"Codex 완료 · {title}",
                 config=self.config,
                 directory=(thread or {}).get("cwd"),
-                marker=session_emoji(thread_id),
+                marker=f"{session_emoji(thread_id)} ✅",
             )
         except (TelegramBridgeError, RpcError) as exc:
             LOG.error(

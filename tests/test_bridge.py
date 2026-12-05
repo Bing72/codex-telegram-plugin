@@ -163,10 +163,10 @@ class BridgeMappingTests(unittest.TestCase):
         emoji.assert_called_once_with("thread-1")
         send.assert_called_once_with(
             "완료했습니다.",
-            title="✅ Codex 완료 · 작업 세션",
+            title="Codex 완료 · 작업 세션",
             config=config,
             directory="/workspace/project",
-            marker="🐼",
+            marker="🐼 ✅",
         )
 
 

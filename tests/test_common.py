@@ -693,18 +693,18 @@ class CommonTests(unittest.TestCase):
         ) as telegram_api:
             common.send_codex_notification(
                 "끝났습니다.",
-                title="✅ Claude 완료 · 작업 세션",
+                title="Claude 완료 · 작업 세션",
                 config=config,
                 directory=str(Path.home() / "codex-telegram"),
-                marker="🦊",
+                marker="🦊 ✅",
             )
 
         payload = telegram_api.call_args.args[2]
         self.assertEqual(payload["parse_mode"], "HTML")
         self.assertEqual(
             payload["text"],
-            "🦊 <code>~/codex-telegram</code>\n"
-            "<b>✅ Claude 완료 · 작업 세션</b>\n\n끝났습니다.",
+            "🦊 ✅ <code>~/codex-telegram</code>\n"
+            "<b>Claude 완료 · 작업 세션</b>\n\n끝났습니다.",
         )
 
     def test_codex_notification_without_folder_keeps_old_layout(self) -> None:
