@@ -134,7 +134,7 @@ class StandalonePollerTests(unittest.TestCase):
             self.assertIn("Hermes에 답변", edit.call_args.args[1])
             self.assertTrue(
                 edit.call_args.args[1].startswith(
-                    "🧵 세션: Hermes · 작업\n<code>/srv/hermes</code>\n\n"
+                    "<code>/srv/hermes</code>\n🧵 세션: Hermes · 작업\n\n"
                 )
             )
             self.assertEqual(edit.call_args.kwargs["parse_mode"], "HTML")

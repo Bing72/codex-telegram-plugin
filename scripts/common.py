@@ -1001,14 +1001,14 @@ def directory_html_line(directory: Any) -> str:
 
 
 def session_header_html(session_name: str | None, directory: Any = None) -> list[str]:
-    """Return the session title line with its folder line directly below."""
+    """Return the folder line followed by the session title line."""
 
     lines: list[str] = []
-    if session_name:
-        lines.append(f"🧵 세션: {html.escape(session_name, quote=False)}")
     folder = directory_html_line(directory)
     if folder:
         lines.append(folder)
+    if session_name:
+        lines.append(f"🧵 세션: {html.escape(session_name, quote=False)}")
     return lines
 
 
@@ -1035,7 +1035,7 @@ def send_codex_notification(
         extra_secrets=secrets_to_mask,
     )
     folder_line = (
-        f"\n<code>{html.escape(shown_directory, quote=False)}</code>"
+        f"<code>{html.escape(shown_directory, quote=False)}</code>\n"
         if shown_directory
         else ""
     )
@@ -1043,7 +1043,7 @@ def send_codex_notification(
     title_units = _utf16_units(html.unescape(safe_title))
     fixed_units = (
         title_units
-        + (_utf16_units(f"\n{shown_directory}") if shown_directory else 0)
+        + (_utf16_units(f"{shown_directory}\n") if shown_directory else 0)
         + _utf16_units("\n\n")
     )
     if fixed_units >= 4096:
@@ -1084,7 +1084,7 @@ def send_codex_notification(
         suffix = f" ({index}/{count})" if count > 1 else ""
         message_id = _send_prepared_message(
             cfg,
-            f"<b>{safe_title}{suffix}</b>{folder_line}\n\n{body_chunk}",
+            f"{folder_line}<b>{safe_title}{suffix}</b>\n\n{body_chunk}",
             parse_mode="HTML",
             silent=silent,
         )
@@ -1490,18 +1490,20 @@ def request_permission(
     def esc(value: Any) -> str:
         return html.escape(str(value), quote=False)
 
+    folder_line = directory_html_line(directory)
+    header_lines = ([folder_line] if folder_line else []) + [esc(session_line)]
+
+    def status_html(status: str) -> str:
+        # Keep the folder and session visible after the buttons are gone.
+        return "\n".join([*header_lines, "", esc(status)])
+
     detail_lines = [
         f"❓ [{esc(agent_name)}] 권한 요청",
         "",
-        esc(session_line),
-    ]
-    folder_line = directory_html_line(directory)
-    if folder_line:
-        detail_lines.append(folder_line)
-    detail_lines.extend([
+        *header_lines,
         f"권한: {esc(permission)}",
         f"내용: {esc(title)}",
-    ])
+    ]
     if patterns:
         detail_lines.append(f"대상: {esc(', '.join(patterns))}")
     rows = [[{"text": "✅ 이번만 허용", "callback_data": f"p:{short_hash}:o"}]] if allow_once else []
@@ -1561,7 +1563,7 @@ def request_permission(
                     else cancel_message or f"{agent_name} 권한 요청이 종료되었습니다."
                 )
                 try:
-                    edit_message(cfg, message_id, closing)
+                    edit_message(cfg, message_id, status_html(closing), parse_mode="HTML")
                 except TelegramBridgeError:
                     pass
                 raise TelegramBridgeError("Permission request cancelled")
@@ -1588,7 +1590,12 @@ def request_permission(
         return reply
     except queue.Empty as exc:
         try:
-            edit_message(cfg, message_id, f"⌛ {agent_name} 권한 요청이 만료됐습니다.")
+            edit_message(
+                cfg,
+                message_id,
+                status_html(f"⌛ {agent_name} 권한 요청이 만료됐습니다."),
+                parse_mode="HTML",
+            )
         except TelegramBridgeError:
             pass
         mirror_terminal_event(

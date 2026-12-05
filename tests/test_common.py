@@ -702,8 +702,8 @@ class CommonTests(unittest.TestCase):
         self.assertEqual(payload["parse_mode"], "HTML")
         self.assertEqual(
             payload["text"],
-            "<b>🦊 ✅ Claude 완료 · 작업 세션</b>\n"
-            "<code>~/codex-telegram</code>\n\n끝났습니다.",
+            "<code>~/codex-telegram</code>\n"
+            "<b>🦊 ✅ Claude 완료 · 작업 세션</b>\n\n끝났습니다.",
         )
 
     def test_codex_notification_without_folder_keeps_old_layout(self) -> None:
@@ -732,8 +732,8 @@ class CommonTests(unittest.TestCase):
         )
 
         lines = text.splitlines()
-        self.assertEqual(lines[0], "🧵 세션: 세션 &lt;1&gt;")
-        self.assertEqual(lines[1], "<code>~/repo</code>")
+        self.assertEqual(lines[0], "<code>~/repo</code>")
+        self.assertEqual(lines[1], "🧵 세션: 세션 &lt;1&gt;")
         self.assertIn("❓ [Codex] &lt;확인&gt;", text)
         self.assertIn("a &lt; b &amp; c?", text)
         self.assertIn("1. &lt;예&gt;", text)
@@ -926,7 +926,7 @@ class CommonTests(unittest.TestCase):
         edit.assert_called_once_with(
             config,
             13,
-            "🧵 세션: 동기화 테스트\n<code>~/repo</code>\n\n✅ Codex에서 답변을 받았습니다.",
+            "<code>~/repo</code>\n🧵 세션: 동기화 테스트\n\n✅ Codex에서 답변을 받았습니다.",
             parse_mode="HTML",
         )
         self.assertEqual(list(pending_dir.glob("*.json")), [])
@@ -979,11 +979,41 @@ class CommonTests(unittest.TestCase):
         self.assertEqual(reply, "always")
         self.assertEqual(send.call_args.kwargs["parse_mode"], "HTML")
         self.assertIn(
-            "🧵 세션: 권한 세션\n<code>/tmp</code>\n권한: Bash\n내용: echo &lt;ok&gt;",
+            "<code>/tmp</code>\n🧵 세션: 권한 세션\n권한: Bash\n내용: echo &lt;ok&gt;",
             send.call_args.args[1],
         )
         self.assertEqual(mirror.call_count, 2)
         self.assertEqual(mirror.call_args_list[0].args[1], mirror.call_args_list[1].args[1])
+        self.assertEqual(list(pending_dir.glob("*.json")), [])
+        pending_dir.rmdir()
+
+    def test_permission_expiry_keeps_folder_and_session(self) -> None:
+        config = make_config("permission-expiry")
+        pending_dir = common.pending_permission_dir(config)
+        with (
+            mock.patch.object(common, "send_message", return_value=21),
+            mock.patch.object(common, "edit_message") as edit,
+            mock.patch.object(common, "mirror_terminal_event"),
+        ):
+            with self.assertRaises(TimeoutError):
+                common.request_permission(
+                    session_id="thread-expiry",
+                    title="echo ok",
+                    permission="Bash",
+                    patterns=[],
+                    directory=str(Path.home() / "repo"),
+                    timeout_seconds=0.001,
+                    config=config,
+                    agent_name="Claude",
+                    session_name="만료 세션",
+                )
+
+        edit.assert_called_once_with(
+            config,
+            21,
+            "<code>~/repo</code>\n🧵 세션: 만료 세션\n\n⌛ Claude 권한 요청이 만료됐습니다.",
+            parse_mode="HTML",
+        )
         self.assertEqual(list(pending_dir.glob("*.json")), [])
         pending_dir.rmdir()
 
