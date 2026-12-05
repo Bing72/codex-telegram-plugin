@@ -6,7 +6,9 @@ import os
 import sys
 import tempfile
 import threading
+import time
 import unittest
+from datetime import datetime, timezone
 from pathlib import Path
 from unittest import mock
 
@@ -41,6 +43,15 @@ def write_lines(path: Path, *entries: dict) -> None:
     with path.open("a", encoding="utf-8") as handle:
         for entry in entries:
             handle.write(json.dumps(entry) + "\n")
+
+
+def iso(epoch: float) -> str:
+    """Format like Claude Code transcript timestamps."""
+    return (
+        datetime.fromtimestamp(epoch, tz=timezone.utc)
+        .isoformat(timespec="milliseconds")
+        .replace("+00:00", "Z")
+    )
 
 
 def tool_use(use_id: str, name: str, tool_input: dict) -> dict:
@@ -272,6 +283,74 @@ class TranscriptWatcherTests(unittest.TestCase):
             path = claude_hook.transcript_for({"transcript_path": str(transcript), "agent_id": "abc"})
             self.assertEqual(path, sub)
             self.assertEqual(claude_hook.transcript_for({"transcript_path": str(transcript)}), transcript)
+
+    def test_terminal_answer_before_first_read_is_detected(self) -> None:
+        tool_input = {"command": "rm build"}
+        started = 1_800_000_000.0
+        with tempfile.TemporaryDirectory() as directory:
+            transcript = Path(directory) / "t.jsonl"
+            write_lines(
+                transcript,
+                tool_use("now", "Bash", tool_input),
+                {**tool_result("now", "denied"), "timestamp": iso(started - 0.5)},
+            )
+            watcher = claude_hook.TranscriptWatcher(
+                transcript, "Bash", tool_input, started_at=started,
+            )
+            outcome = watcher.poll()
+        self.assertIsNotNone(outcome)
+        self.assertEqual(watcher.target, "now")
+        self.assertEqual(outcome.content, "denied")
+
+    def test_old_identical_answer_is_not_taken_for_the_new_call(self) -> None:
+        tool_input = {"command": "rm build"}
+        started = 1_800_000_000.0
+        with tempfile.TemporaryDirectory() as directory:
+            transcript = Path(directory) / "t.jsonl"
+            write_lines(
+                transcript,
+                tool_use("old", "Bash", tool_input),
+                {**tool_result("old"), "timestamp": iso(started - 60)},
+            )
+            watcher = claude_hook.TranscriptWatcher(
+                transcript, "Bash", tool_input, started_at=started,
+            )
+            self.assertIsNone(watcher.poll())
+            self.assertIsNone(watcher.target)
+            write_lines(transcript, tool_use("new", "Bash", tool_input))
+            self.assertIsNone(watcher.poll())
+            self.assertEqual(watcher.target, "new")
+
+    def test_recent_answer_to_a_different_call_is_ignored(self) -> None:
+        started = 1_800_000_000.0
+        with tempfile.TemporaryDirectory() as directory:
+            transcript = Path(directory) / "t.jsonl"
+            write_lines(
+                transcript,
+                tool_use("ls", "Bash", {"command": "ls"}),
+                {**tool_result("ls"), "timestamp": iso(started - 0.5)},
+            )
+            watcher = claude_hook.TranscriptWatcher(
+                transcript, "Bash", {"command": "rm build"}, started_at=started,
+            )
+            self.assertIsNone(watcher.poll())
+            self.assertIsNone(watcher.target)
+
+    def test_already_answered_dialog_skips_telegram(self) -> None:
+        tool_input = {"command": "rm build"}
+        with tempfile.TemporaryDirectory() as directory:
+            transcript = Path(directory) / "t.jsonl"
+            write_lines(
+                transcript,
+                tool_use("now", "Bash", tool_input),
+                {**tool_result("now", "allowed"), "timestamp": iso(time.time())},
+            )
+            watcher = claude_hook.TranscriptWatcher(transcript, "Bash", tool_input)
+            work = mock.Mock()
+            source, value = claude_hook.race_with_terminal(work, watcher, poll_seconds=0.01)
+        work.assert_not_called()
+        self.assertEqual(source, "terminal")
+        self.assertEqual(value.content, "allowed")
 
     def test_abort_signal_cancels_telegram_wait(self) -> None:
         watcher = claude_hook.TranscriptWatcher(None, "Bash", {})

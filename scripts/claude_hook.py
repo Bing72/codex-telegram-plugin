@@ -16,9 +16,15 @@ import os
 import signal
 import sys
 import threading
+import time
 from dataclasses import dataclass
+from datetime import datetime
 from pathlib import Path
 from typing import Any, Callable, TypeVar
+
+# Taken as early as possible: the hook starts right after Claude Code opens
+# the matching terminal dialog.
+HOOK_STARTED = time.time()
 
 SCRIPT_DIR = Path(__file__).resolve().parent
 if str(SCRIPT_DIR) not in sys.path:
@@ -49,6 +55,9 @@ TRANSCRIPT_INITIAL_BYTES = 16 * 1024 * 1024
 TRANSCRIPT_READ_BYTES = 4 * 1024 * 1024
 TITLE_SCAN_BYTES = 4 * 1024 * 1024
 POLL_SECONDS = 0.3
+# A tool_result recorded this close to (or after) the hook start belongs to the
+# dialog this hook mirrors; it covers interpreter startup before HOOK_STARTED.
+TERMINAL_RESULT_SLACK_SECONDS = 2.0
 
 T = TypeVar("T")
 # Claude Code terminates a running hook when the turn is interrupted (for
@@ -83,6 +92,19 @@ def emit(payload: dict[str, Any]) -> None:
 
 def _canonical(value: Any) -> str:
     return json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+
+
+def _entry_time(entry: dict[str, Any]) -> float | None:
+    """Return a transcript entry's ISO timestamp as epoch seconds."""
+
+    value = entry.get("timestamp")
+    if not isinstance(value, str) or not value:
+        return None
+    try:
+        parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    return parsed.timestamp() if parsed.tzinfo is not None else None
 
 
 def _iter_json_lines(raw: bytes) -> list[dict[str, Any]]:
@@ -149,6 +171,7 @@ class TerminalOutcome:
     is_error: bool
     content: str
     tool_use_result: Any
+    recorded_at: float | None = None
 
 
 class TranscriptWatcher:
@@ -158,20 +181,34 @@ class TranscriptWatcher:
     so the transcript is the authoritative signal that the dialog is gone.
     """
 
-    def __init__(self, path: Path | None, tool_name: str, tool_input: Any) -> None:
+    def __init__(
+        self,
+        path: Path | None,
+        tool_name: str,
+        tool_input: Any,
+        *,
+        started_at: float | None = None,
+    ) -> None:
         self.path = path
         self.tool_name = tool_name
         self.key = _canonical(tool_input)
+        self.started_at = time.time() if started_at is None else started_at
         self.target: str | None = None
         self.outcome: TerminalOutcome | None = None
         self._offset: int | None = None
         self._partial = b""
+        self._calls: dict[str, bool] = {}
         self._unresolved: dict[str, bool] = {}
         self._results: dict[str, TerminalOutcome] = {}
 
     @classmethod
     def for_hook(cls, data: dict[str, Any]) -> "TranscriptWatcher":
-        return cls(transcript_for(data), str(data.get("tool_name") or ""), data.get("tool_input"))
+        return cls(
+            transcript_for(data),
+            str(data.get("tool_name") or ""),
+            data.get("tool_input"),
+            started_at=HOOK_STARTED,
+        )
 
     def _read_new(self) -> bytes:
         if self.path is None:
@@ -208,8 +245,11 @@ class TranscriptWatcher:
                 continue
             block_id = block.get("id")
             if block.get("type") == "tool_use" and isinstance(block_id, str):
-                if block.get("name") == self.tool_name and block_id not in self._results:
-                    self._unresolved[block_id] = _canonical(block.get("input")) == self.key
+                if block.get("name") == self.tool_name:
+                    exact = _canonical(block.get("input")) == self.key
+                    self._calls[block_id] = exact
+                    if block_id not in self._results:
+                        self._unresolved[block_id] = exact
             elif block.get("type") == "tool_result":
                 use_id = block.get("tool_use_id")
                 if not isinstance(use_id, str):
@@ -224,6 +264,7 @@ class TranscriptWatcher:
                     is_error=block.get("is_error") is True,
                     content=str(raw_content or ""),
                     tool_use_result=entry.get("toolUseResult"),
+                    recorded_at=_entry_time(entry),
                 )
 
     def poll(self) -> TerminalOutcome | None:
@@ -234,9 +275,32 @@ class TranscriptWatcher:
         if self.target is None and self._unresolved:
             exact = [use_id for use_id, matches in self._unresolved.items() if matches]
             self.target = (exact or list(self._unresolved))[-1]
+        if self.target is None:
+            self.target = self._recently_resolved()
         if self.target is not None and self.target in self._results:
             self.outcome = self._results[self.target]
         return self.outcome
+
+    def _recently_resolved(self) -> str | None:
+        """Pick a call the terminal answered before this hook first saw it.
+
+        Its tool_use and tool_result then arrive together and it never shows
+        up as unresolved. Only an identical call whose result was recorded
+        around the hook start counts: an older identical call is too old, and
+        a different call is never taken, because mistaking one would hide the
+        Telegram prompt instead of merely leaving it open.
+        """
+
+        cutoff = self.started_at - TERMINAL_RESULT_SLACK_SECONDS
+        recent = [
+            use_id
+            for use_id, exact in self._calls.items()
+            if exact
+            and (result := self._results.get(use_id)) is not None
+            and result.recorded_at is not None
+            and result.recorded_at >= cutoff
+        ]
+        return recent[-1] if recent else None
 
 
 def transcript_for(data: dict[str, Any]) -> Path | None:
