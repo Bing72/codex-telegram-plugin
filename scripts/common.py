@@ -1000,16 +1000,63 @@ def directory_html_line(directory: Any) -> str:
     return f"<code>{html.escape(shown, quote=False)}</code>" if shown else ""
 
 
-def session_header_html(session_name: str | None, directory: Any = None) -> list[str]:
-    """Return the folder line followed by the session title line."""
+def session_header_lines(
+    session_line: str | None,
+    directory: Any = None,
+    marker: str = "",
+) -> list[str]:
+    """Return HTML lines: ``<marker> <folder>`` first, the session line below.
+
+    Without a folder the session line stands alone, as before.
+    """
 
     lines: list[str] = []
     folder = directory_html_line(directory)
     if folder:
-        lines.append(folder)
-    if session_name:
-        lines.append(f"🧵 세션: {html.escape(session_name, quote=False)}")
+        lead = f"{html.escape(marker, quote=False)} " if marker else ""
+        lines.append(f"{lead}{folder}")
+    if session_line:
+        lines.append(html.escape(session_line, quote=False))
     return lines
+
+
+def session_header_html(
+    session_name: str | None,
+    directory: Any = None,
+    marker: str = "",
+) -> list[str]:
+    """Return the folder line (after the session marker) and session title line."""
+
+    return session_header_lines(
+        f"🧵 세션: {session_name}" if session_name else None,
+        directory,
+        marker,
+    )
+
+
+def permission_session_line(session_name: str | None, session_id: str) -> str:
+    return f"🧵 세션: {session_name}" if session_name else f"세션: {session_id}"
+
+
+def permission_header_html(
+    session_id: str,
+    session_name: str | None,
+    directory: Any,
+) -> list[str]:
+    """Header shared by a permission request and every later edit of it."""
+
+    return session_header_lines(
+        permission_session_line(session_name, session_id),
+        directory,
+        session_emoji(session_id),
+    )
+
+
+def header_status_html(header_lines: list[str], status: str) -> str:
+    """Render a status below a header so edits keep folder and session."""
+
+    escaped = html.escape(str(status), quote=False)
+    return "\n".join([*header_lines, "", escaped]) if header_lines else escaped
 
 
 def send_codex_notification(
@@ -1019,6 +1066,7 @@ def send_codex_notification(
     config: TelegramConfig | None = None,
     silent: bool = False,
     directory: Any = None,
+    marker: str = "",
 ) -> int:
     cfg = config or load_telegram_config()
     secrets_to_mask = (cfg.bot_token,)
@@ -1034,16 +1082,21 @@ def send_codex_notification(
         display_directory(directory),
         extra_secrets=secrets_to_mask,
     )
-    folder_line = (
-        f"<code>{html.escape(shown_directory, quote=False)}</code>\n"
-        if shown_directory
-        else ""
-    )
+    safe_marker = html.escape(marker, quote=False)
+    if shown_directory:
+        # "<marker> <folder>" leads; the bold title moves to the next line.
+        lead = f"{safe_marker} " if safe_marker else ""
+        folder_line = (
+            f"{lead}<code>{html.escape(shown_directory, quote=False)}</code>\n"
+        )
+        heading = safe_title
+    else:
+        folder_line = ""
+        heading = f"{safe_marker} {safe_title}" if safe_marker else safe_title
 
-    title_units = _utf16_units(html.unescape(safe_title))
     fixed_units = (
-        title_units
-        + (_utf16_units(f"{shown_directory}\n") if shown_directory else 0)
+        _utf16_units(html.unescape(re.sub(r"<[^>]+>", "", folder_line)))
+        + _utf16_units(html.unescape(heading))
         + _utf16_units("\n\n")
     )
     if fixed_units >= 4096:
@@ -1084,7 +1137,7 @@ def send_codex_notification(
         suffix = f" ({index}/{count})" if count > 1 else ""
         message_id = _send_prepared_message(
             cfg,
-            f"{folder_line}<b>{safe_title}{suffix}</b>\n\n{body_chunk}",
+            f"{folder_line}<b>{heading}{suffix}</b>\n\n{body_chunk}",
             parse_mode="HTML",
             silent=silent,
         )
@@ -1139,6 +1192,7 @@ def _question_text(
     session_name: str | None = None,
     agent_name: str = "Codex",
     directory: Any = None,
+    marker: str = "",
 ) -> str:
     """Render one question as Telegram HTML (send it with parse_mode=HTML)."""
 
@@ -1149,7 +1203,7 @@ def _question_text(
     progress = f"질문 {index + 1}/{len(questions)} · " if len(questions) > 1 else ""
     header = str(question.get("header") or "질문")
     prompt = str(question.get("question") or "")
-    lines = session_header_html(session_name, directory)
+    lines = session_header_html(session_name, directory, marker)
     if lines:
         lines.append("")
     lines.extend([f"❓ [{esc(agent_name)}] {esc(progress)}{esc(header)}", "", esc(prompt)])
@@ -1171,14 +1225,14 @@ def session_status_html(
     session_name: str | None,
     status: str,
     directory: Any = None,
+    marker: str = "",
 ) -> str:
-    """Render a final question status under the session title and folder."""
+    """Render a final question status under the folder and session title."""
 
-    lines = session_header_html(session_name, directory)
-    if lines:
-        lines.append("")
-    lines.append(html.escape(str(status), quote=False))
-    return "\n".join(lines)
+    return header_status_html(
+        session_header_html(session_name, directory, marker),
+        status,
+    )
 
 
 def _question_keyboard(
@@ -1282,6 +1336,7 @@ def ask_questions(
     owner_id = f"codex-{os.getpid()}-{secrets.token_hex(6)}"
     short_hash = question_short_hash(request_id, session_id, server_url)
     display_session_name = session_name or session_title(os.getcwd(), session_id)
+    marker = session_emoji(session_id)
     now_ms = int(time.time() * 1000)
     message_id = send_message(
         cfg,
@@ -1291,6 +1346,7 @@ def ask_questions(
             session_name=display_session_name,
             agent_name=agent_name,
             directory=directory,
+            marker=marker,
         ),
         reply_markup=_question_keyboard(short_hash, normalized[0], 0),
         parse_mode="HTML",
@@ -1340,7 +1396,7 @@ def ask_questions(
                     edit_message(
                         cfg,
                         message_id,
-                        session_status_html(display_session_name, closing, directory),
+                        session_status_html(display_session_name, closing, directory, marker),
                         parse_mode="HTML",
                     )
                 except TelegramBridgeError:
@@ -1367,6 +1423,7 @@ def ask_questions(
                                 display_session_name,
                                 f"✅ {agent_name}에 답변을 전달했습니다.",
                                 directory,
+                                marker,
                             ),
                             parse_mode="HTML",
                         )
@@ -1394,6 +1451,7 @@ def ask_questions(
                     display_session_name,
                     f"⌛ {agent_name} 질문이 만료됐습니다.",
                     directory,
+                    marker,
                 ),
                 parse_mode="HTML",
             )
@@ -1485,17 +1543,16 @@ def request_permission(
     host, port = server.server_address
     server_url = f"http://{host}:{port}/"
     short_hash = permission_short_hash(request_id, session_id, "request", server_url)
-    session_line = f"🧵 세션: {session_name}" if session_name else f"세션: {session_id}"
+    session_line = permission_session_line(session_name, session_id)
 
     def esc(value: Any) -> str:
         return html.escape(str(value), quote=False)
 
-    folder_line = directory_html_line(directory)
-    header_lines = ([folder_line] if folder_line else []) + [esc(session_line)]
+    header_lines = permission_header_html(session_id, session_name, directory)
 
     def status_html(status: str) -> str:
         # Keep the folder and session visible after the buttons are gone.
-        return "\n".join([*header_lines, "", esc(status)])
+        return header_status_html(header_lines, status)
 
     detail_lines = [
         f"❓ [{esc(agent_name)}] 권한 요청",
@@ -1526,6 +1583,8 @@ def request_permission(
             "sessionID": session_id,
             "serverUrl": server_url,
             "directory": directory,
+            "sessionTitle": session_name or "",
+            "agentName": agent_name,
             "title": title,
             "permission": permission,
             "patterns": patterns,

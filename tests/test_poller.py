@@ -125,7 +125,7 @@ class StandalonePollerTests(unittest.TestCase):
             path = Path(directory) / "pending.json"
             pending = {
                 "agentName": "Hermes", "sessionTitle": "Hermes · 작업",
-                "sessionDirectory": "/srv/hermes",
+                "sessionID": "hermes-1", "sessionDirectory": "/srv/hermes",
                 "questions": [{"header": "확인", "question": "진행할까요?", "options": []}],
                 "answersInProgress": [["예"]],
             }
@@ -134,7 +134,8 @@ class StandalonePollerTests(unittest.TestCase):
             self.assertIn("Hermes에 답변", edit.call_args.args[1])
             self.assertTrue(
                 edit.call_args.args[1].startswith(
-                    "<code>/srv/hermes</code>\n🧵 세션: Hermes · 작업\n\n"
+                    f"{common.session_emoji('hermes-1')} <code>/srv/hermes</code>\n"
+                    "🧵 세션: Hermes · 작업\n\n"
                 )
             )
             self.assertEqual(edit.call_args.kwargs["parse_mode"], "HTML")
@@ -156,6 +157,8 @@ class StandalonePollerTests(unittest.TestCase):
                             directory="/tmp",
                             timeout_seconds=5,
                             config=config,
+                            agent_name="Claude",
+                            session_name="승인 세션",
                         )
                     )
 
@@ -173,10 +176,16 @@ class StandalonePollerTests(unittest.TestCase):
             self.assertIsNotNone(path)
             callback = poller.CALLBACK_PERMISSION_RE.match(f"p:{path.stem}:a")
             assert callback is not None
-            with mock.patch.object(service, "_safe_edit"):
+            with mock.patch.object(service, "_safe_edit") as edit:
                 service._handle_permission_callback(callback, 11)
             thread.join(timeout=5)
             self.assertEqual(result, ["always"])
+            edit.assert_called_once_with(
+                11,
+                f"{common.session_emoji('thread')} <code>/tmp</code>\n"
+                "🧵 세션: 승인 세션\n\n✅ 동일 요청을 세션 동안 허용했습니다.",
+                parse_mode="HTML",
+            )
             self.assertFalse(thread.is_alive())
             if pending_dir.exists():
                 pending_dir.rmdir()

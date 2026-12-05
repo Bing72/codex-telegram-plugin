@@ -693,17 +693,18 @@ class CommonTests(unittest.TestCase):
         ) as telegram_api:
             common.send_codex_notification(
                 "끝났습니다.",
-                title="🦊 ✅ Claude 완료 · 작업 세션",
+                title="✅ Claude 완료 · 작업 세션",
                 config=config,
                 directory=str(Path.home() / "codex-telegram"),
+                marker="🦊",
             )
 
         payload = telegram_api.call_args.args[2]
         self.assertEqual(payload["parse_mode"], "HTML")
         self.assertEqual(
             payload["text"],
-            "<code>~/codex-telegram</code>\n"
-            "<b>🦊 ✅ Claude 완료 · 작업 세션</b>\n\n끝났습니다.",
+            "🦊 <code>~/codex-telegram</code>\n"
+            "<b>✅ Claude 완료 · 작업 세션</b>\n\n끝났습니다.",
         )
 
     def test_codex_notification_without_folder_keeps_old_layout(self) -> None:
@@ -713,9 +714,9 @@ class CommonTests(unittest.TestCase):
             "_telegram_api",
             return_value={"message_id": 12},
         ) as telegram_api:
-            common.send_codex_notification("끝", title="제목", config=config)
+            common.send_codex_notification("끝", title="제목", config=config, marker="🦊")
 
-        self.assertEqual(telegram_api.call_args.args[2]["text"], "<b>제목</b>\n\n끝")
+        self.assertEqual(telegram_api.call_args.args[2]["text"], "<b>🦊 제목</b>\n\n끝")
 
     def test_question_text_puts_folder_under_session_and_escapes_html(self) -> None:
         text = common._question_text(
@@ -729,10 +730,11 @@ class CommonTests(unittest.TestCase):
             0,
             session_name="세션 <1>",
             directory=str(Path.home() / "repo"),
+            marker="🦊",
         )
 
         lines = text.splitlines()
-        self.assertEqual(lines[0], "<code>~/repo</code>")
+        self.assertEqual(lines[0], "🦊 <code>~/repo</code>")
         self.assertEqual(lines[1], "🧵 세션: 세션 &lt;1&gt;")
         self.assertIn("❓ [Codex] &lt;확인&gt;", text)
         self.assertIn("a &lt; b &amp; c?", text)
@@ -926,7 +928,8 @@ class CommonTests(unittest.TestCase):
         edit.assert_called_once_with(
             config,
             13,
-            "<code>~/repo</code>\n🧵 세션: 동기화 테스트\n\n✅ Codex에서 답변을 받았습니다.",
+            f"{common.session_emoji('thread-cancel')} <code>~/repo</code>\n"
+            "🧵 세션: 동기화 테스트\n\n✅ Codex에서 답변을 받았습니다.",
             parse_mode="HTML",
         )
         self.assertEqual(list(pending_dir.glob("*.json")), [])
@@ -979,7 +982,8 @@ class CommonTests(unittest.TestCase):
         self.assertEqual(reply, "always")
         self.assertEqual(send.call_args.kwargs["parse_mode"], "HTML")
         self.assertIn(
-            "<code>/tmp</code>\n🧵 세션: 권한 세션\n권한: Bash\n내용: echo &lt;ok&gt;",
+            f"{common.session_emoji('thread-2')} <code>/tmp</code>\n"
+            "🧵 세션: 권한 세션\n권한: Bash\n내용: echo &lt;ok&gt;",
             send.call_args.args[1],
         )
         self.assertEqual(mirror.call_count, 2)
@@ -1011,7 +1015,8 @@ class CommonTests(unittest.TestCase):
         edit.assert_called_once_with(
             config,
             21,
-            "<code>~/repo</code>\n🧵 세션: 만료 세션\n\n⌛ Claude 권한 요청이 만료됐습니다.",
+            f"{common.session_emoji('thread-expiry')} <code>~/repo</code>\n"
+            "🧵 세션: 만료 세션\n\n⌛ Claude 권한 요청이 만료됐습니다.",
             parse_mode="HTML",
         )
         self.assertEqual(list(pending_dir.glob("*.json")), [])

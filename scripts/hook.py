@@ -117,10 +117,10 @@ def handle_interrupt(data: dict[str, Any]) -> None:
         send_codex_notification(
             "현재 Codex 작업이 중단되었습니다.",
             title=(
-                f"{session_emoji(session_id)} 🚨 Codex 중단 · "
-                f"{completion_session_name(session_id, cwd)}"
+                f"🚨 Codex 중단 · {completion_session_name(session_id, cwd)}"
             ),
             directory=cwd,
+            marker=session_emoji(session_id),
         )
     except TelegramBridgeError:
         # Interrupt notifications must never prevent Codex from stopping a turn.
@@ -242,10 +242,10 @@ def handle_stop(data: dict[str, Any]) -> None:
             send_codex_notification(
                 message,
                 title=(
-                    f"{session_emoji(session_id)} ✅ Codex 완료 · "
-                    f"{completion_session_name(session_id, cwd)}"
+                    f"✅ Codex 완료 · {completion_session_name(session_id, cwd)}"
                 ),
                 directory=cwd,
+                marker=session_emoji(session_id),
             )
         except TelegramBridgeError:
             pass

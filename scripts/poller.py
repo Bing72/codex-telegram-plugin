@@ -43,6 +43,9 @@ from common import (  # noqa: E402
     redact_sensitive_text,
     redact_telegram_markup,
     runtime_mode,
+    header_status_html,
+    permission_header_html,
+    session_emoji,
     session_status_html,
     send_message,
 )
@@ -476,6 +479,7 @@ class StandaloneTelegramPoller:
             session_name or None,
             status,
             pending.get("sessionDirectory"),
+            session_emoji(str(pending.get("sessionID") or "")),
         )
 
     @staticmethod
@@ -491,6 +495,19 @@ class StandaloneTelegramPoller:
             session_name=str(pending.get("sessionTitle") or "") or None,
             agent_name=str(pending.get("agentName") or "Codex"),
             directory=pending.get("sessionDirectory"),
+            marker=session_emoji(str(pending.get("sessionID") or "")),
+        )
+
+    @staticmethod
+    def _permission_status_text(pending: dict[str, Any], status: str) -> str:
+        """Return Telegram HTML that keeps the request's folder and session."""
+        return header_status_html(
+            permission_header_html(
+                str(pending.get("sessionID") or ""),
+                str(pending.get("sessionTitle") or "").strip() or None,
+                pending.get("directory"),
+            ),
+            status,
         )
 
     def _permission_reply_url(self, pending: dict[str, Any]) -> str:
@@ -530,14 +547,26 @@ class StandaloneTelegramPoller:
                         f"permission reply returned HTTP {response.status}"
                     )
         except (urllib.error.URLError, TimeoutError) as exc:
-            self._safe_edit(message_id, "⚠️ Codex에 권한 응답을 전달하지 못했습니다.")
+            agent_name = str(pending.get("agentName") or "Codex")
+            self._safe_edit(
+                message_id,
+                self._permission_status_text(
+                    pending,
+                    f"⚠️ {agent_name}에 권한 응답을 전달하지 못했습니다.",
+                ),
+                parse_mode="HTML",
+            )
             raise TelegramBridgeError("permission reply failed") from exc
         label = {
             "once": "이번 요청을 허용했습니다.",
             "always": "동일 요청을 세션 동안 허용했습니다.",
             "reject": "요청을 거부했습니다.",
         }[reply]
-        self._safe_edit(message_id, f"✅ {label}")
+        self._safe_edit(
+            message_id,
+            self._permission_status_text(pending, f"✅ {label}"),
+            parse_mode="HTML",
+        )
         try:
             path.unlink()
         except FileNotFoundError:
